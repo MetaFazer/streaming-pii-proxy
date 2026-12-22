@@ -152,3 +152,73 @@ fn error_response(status: StatusCode, msg: &str) -> Response {
         .into_response()
 }
 
+fn parse_mode_header(headers: &HeaderMap, default_mode: RedactMode) -> Result<RedactMode, String> {
+    match headers.get("x-redaction-mode") {
+        None => Ok(default_mode),
+        Some(val) => {
+            let raw = val
+                .to_str()
+                .map_err(|_| "X-Redaction-Mode header must be valid ASCII".to_string())?;
+            RedactMode::parse(raw)
+                .ok_or_else(|| format!("invalid X-Redaction-Mode '{raw}'; expected 'redact' or 'restore'"))
+        }
+    }
+}
+
+/// Redacts all string content fields inside `messages[]` (both string content
+/// and OpenAI multimodal `[{ "type": "text", "text": "..." }]` parts).
+fn redact_inbound_messages(payload: &mut Value, redactor: &mut StreamRedactor) {
+    let Some(messages) = payload.get_mut("messages").and_then(Value::as_array_mut) else {
+        return;
+    };
+
+    for msg in messages {
+        let Some(content) = msg.get_mut("content") else {
+            continue;
+        };
+        match content {
+            Value::String(s) => {
+                let scrubbed = redactor.redact_full(s);
+                *s = scrubbed;
+            }
+            Value::Array(parts) => {
+                for part in parts {
+                    if part.get("type").and_then(Value::as_str) == Some("text")
+                        && let Some(Value::String(text)) = part.get_mut("text")
+                    {
+                        let scrubbed = redactor.redact_full(text);
+                        *text = scrubbed;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Redacts `choices[].message.content` for non-streaming chat completion responses.
+fn redact_non_streaming_response(payload: &mut Value, redactor: &mut StreamRedactor) {
+    let Some(choices) = payload.get_mut("choices").and_then(Value::as_array_mut) else {
+        return;
+    };
+    for choice in choices {
+        if let Some(Value::String(content)) = choice
+            .get_mut("message")
+            .and_then(Value::as_object_mut)
+            .and_then(|m| m.get_mut("content"))
+        {
+            let scrubbed = redactor.redact_full(content);
+            *content = scrubbed;
+        }
+    }
+}
+
+fn attach_proxy_headers(headers: &mut HeaderMap, request_id: &str, inbound_redacted: u64) {
+    if let Ok(v) = HeaderValue::from_str(request_id) {
+        headers.insert("x-request-id", v);
+    }
+    if let Ok(v) = HeaderValue::from_str(&inbound_redacted.to_string()) {
+        headers.insert("x-inbound-redacted", v);
+    }
+}
+
