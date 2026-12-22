@@ -258,3 +258,136 @@ async fn test_non_streaming_json_redacts_both_directions() {
     assert!(!content.contains("4532-0151-1283-0366"));
 }
 
+#[tokio::test]
+async fn test_twenty_concurrent_requests_have_zero_cross_vault_leakage() {
+    let captured = Arc::new(Mutex::new(Vec::new()));
+    let upstream = spawn_mock_upstream(Arc::clone(&captured), 0, 3).await;
+    let (proxy, _) = spawn_proxy(upstream, RedactMode::Restore).await;
+
+    let client = reqwest::Client::new();
+    let mut handles = Vec::new();
+    for i in 0..20usize {
+        let c = client.clone();
+        let p = proxy.clone();
+        handles.push(tokio::spawn(async move {
+            let my_email = format!("tenant{i:02}@isolation.test");
+            let resp = c
+                .post(format!("{p}/v1/chat/completions"))
+                .json(&json!({
+                    "model": "mock-echo",
+                    "stream": true,
+                    "messages": [{ "role": "user", "content": format!("hi {my_email}") }]
+                }))
+                .send()
+                .await
+                .unwrap();
+            let body = resp.text().await.unwrap();
+            let text = collect_sse_content(&body);
+            (i, my_email, text)
+        }));
+    }
+
+    for h in handles {
+        let (i, my_email, text) = h.await.unwrap();
+        assert!(text.contains(&my_email), "req {i} missing its own email: {text}");
+        for j in 0..20usize {
+            if j != i {
+                let other = format!("tenant{j:02}@isolation.test");
+                assert!(!text.contains(&other), "cross-vault leak from {j} into {i}");
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn test_client_abort_returns_active_streams_to_zero() {
+    let captured = Arc::new(Mutex::new(Vec::new()));
+    let upstream = spawn_mock_upstream(Arc::clone(&captured), 25, 2).await;
+    let (proxy, state) = spawn_proxy(upstream, RedactMode::Redact).await;
+
+    let client = reqwest::Client::new();
+    let resp = client
+        .post(format!("{proxy}/v1/chat/completions"))
+        .json(&json!({
+            "model": "mock-leak",
+            "stream": true,
+            "messages": [{ "role": "user", "content": "trigger slow stream" }]
+        }))
+        .send()
+        .await
+        .unwrap();
+
+    let mut s = resp.bytes_stream();
+    // Read just one chunk, then abort by dropping the stream early.
+    let _ = s.next().await;
+    drop(s);
+
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    let metrics = state.metrics.snapshot();
+    assert_eq!(metrics["active_streams"], 0);
+}
+
+#[derive(Clone)]
+struct BufWriter(Arc<Mutex<Vec<u8>>>);
+
+impl Write for BufWriter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn test_audit_logs_never_contain_raw_secrets() {
+    let log_buf = Arc::new(Mutex::new(Vec::new()));
+    let make_writer = {
+        let b = Arc::clone(&log_buf);
+        move || BufWriter(Arc::clone(&b))
+    };
+
+    let subscriber = tracing_subscriber::fmt()
+        .json()
+        .with_writer(make_writer)
+        .with_max_level(tracing::Level::INFO)
+        .finish();
+    let _ = tracing::subscriber::set_global_default(subscriber);
+
+    let captured = Arc::new(Mutex::new(Vec::new()));
+    let upstream = spawn_mock_upstream(Arc::clone(&captured), 0, 4).await;
+    let (proxy, _) = spawn_proxy(upstream, RedactMode::Redact).await;
+
+    let raw_key = "sk-proj-AUDITCHECK9a8b7c6d5e4f3g2h1j";
+    let raw_email = "audit.secret@example.test";
+
+    let client = reqwest::Client::new();
+    let resp = client
+        .post(format!("{proxy}/v1/chat/completions"))
+        .json(&json!({
+            "model": "mock-leak",
+            "stream": true,
+            "messages": [{ "role": "user", "content": format!("{raw_key} {raw_email}") }]
+        }))
+        .send()
+        .await
+        .unwrap();
+    let _ = resp.text().await.unwrap();
+
+    let logs = String::from_utf8(log_buf.lock().unwrap().clone()).unwrap();
+    assert!(!logs.contains(raw_key), "audit log leaked inbound key!");
+    assert!(!logs.contains(raw_email), "audit log leaked inbound email!");
+    assert!(
+        !logs.contains("sk-proj-a8F3kL9mQ2xR7vN4pT6wZ1bC5dE0gH"),
+        "audit log leaked outbound key!"
+    );
+    assert!(
+        !logs.contains("4532-0151-1283-0366"),
+        "audit log leaked outbound card!"
+    );
+    assert!(
+        logs.contains("redaction_event"),
+        "expected audit event in logs, got: {logs:?}"
+    );
+}
