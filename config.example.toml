@@ -1,0 +1,21 @@
+# Example configuration for streaming-pii-proxy
+listen_addr = "127.0.0.1:8080"
+upstream_url = "http://127.0.0.1:8001"
+mode = "redact" # "redact" | "restore"
+request_timeout_secs = 120
+audit_enabled = true
+
+[holdback]
+tail_bytes = 128
+max_hold_bytes = 4096
+
+[rules]
+api_key = true
+jwt = true
+pem_key = true
+email = true
+card = true
+phone = true
+ipv4 = true
+use_validators = true
+min_entropy = 3.2
