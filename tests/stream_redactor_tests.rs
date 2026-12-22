@@ -165,3 +165,81 @@ fn utf8_multibyte_boundaries_never_panic() {
     assert_eq!(got, expected);
 }
 
+#[test]
+fn restore_mode_restores_split_placeholder_and_redacts_new_secret() {
+    let pipe = pipeline();
+    let mut vault = Vault::new();
+    let orig_key = "sk-proj-a8F3kL9mQ2xR7vN4pT6wZ1bC5dE0gH";
+    let new_leak = "sk-proj-z9Y8x7W6v5U4t3S2r1Q0p9O8n7M6l5";
+    let ph = vault.get_or_insert(RuleKind::ApiKey, orig_key);
+    assert_eq!(ph, "<API_KEY_1>");
+
+    let mut r = StreamRedactor::new(
+        pipe,
+        vault,
+        HoldbackConfig::default(),
+        RedactMode::Restore,
+        AuditDirection::Out,
+        "restore-req",
+        false,
+    );
+
+    let chunks = [
+        "Using ",
+        "<AP",
+        "I_K",
+        "EY_1>",
+        " and leaked ",
+        "sk-proj-z9Y8",
+        "x7W6v5U4t3S2r1Q0p9O8n7M6l5",
+        " end.",
+    ];
+    let mut out = String::new();
+    for ch in chunks {
+        out.push_str(&r.push(ch));
+    }
+    out.push_str(&r.flush());
+
+    assert!(out.contains(orig_key), "expected restored original key: {out}");
+    assert!(!out.contains("<API_KEY_1>"), "placeholder should be restored: {out}");
+    assert!(!out.contains(new_leak), "new leaked key must be redacted: {out}");
+    assert!(out.contains("<API_KEY_2>"), "new key should become <API_KEY_2>: {out}");
+    assert_eq!(r.stats().restored_count, 1);
+    assert_eq!(r.stats().redacted_count, 1);
+}
+
+#[test]
+fn unbounded_unclosed_pem_triggers_fail_closed_cap() {
+    let pipe = pipeline();
+    let holdback = HoldbackConfig {
+        tail_bytes: 64,
+        max_hold_bytes: 512,
+    };
+
+    let mut r = StreamRedactor::new(
+        pipe,
+        Vault::new(),
+        holdback,
+        RedactMode::Redact,
+        AuditDirection::Out,
+        "cap-req",
+        false,
+    );
+
+    let mut out = String::new();
+    out.push_str(&r.push("Prefix -----BEGIN PRIVATE KEY-----\n"));
+    let body_chunk = "MIIEFAKEKEYBODY1234567890abcdef".repeat(4); // 124 bytes
+    for _ in 0..90 {
+        out.push_str(&r.push(&body_chunk));
+        assert!(
+            r.buffered_len() <= holdback.max_hold_bytes + body_chunk.len(),
+            "buffer grew unbounded: {}",
+            r.buffered_len()
+        );
+    }
+    out.push_str(&r.flush());
+
+    assert!(out.contains("<PEM_KEY_TRUNCATED>"), "expected truncated marker: {out}");
+    assert!(!out.contains("MIIEFAKEKEYBODY"), "raw PEM body must never leak");
+    assert_eq!(r.stats().truncated_count, 1);
+}
