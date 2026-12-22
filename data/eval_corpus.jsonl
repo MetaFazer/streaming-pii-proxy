@@ -118,3 +118,67 @@
 {"id": 118, "text": "Order card 4532-6817-9943-6544 from 192.168.10.25 today.", "expected": [{"kind": "card", "value": "4532-6817-9943-6544"}, {"kind": "ipv4", "value": "192.168.10.25"}], "category": "multi_positive"}
 {"id": 119, "text": "Session eyJD0euJopJLHsFlFCq1-jIeZWf.eyJ-0pt_H6V3uLdWEU26YVmnbHqMccfSTip.STPd4GoEuWCS0AH0Mt0-qze1HH0649Kq verified via +1-650-555-0142.", "expected": [{"kind": "jwt", "value": "eyJD0euJopJLHsFlFCq1-jIeZWf.eyJ-0pt_H6V3uLdWEU26YVmnbHqMccfSTip.STPd4GoEuWCS0AH0Mt0-qze1HH0649Kq"}, {"kind": "phone", "value": "+1-650-555-0142"}], "category": "multi_positive"}
 {"id": 120, "text": "Alert ops.team@synthetic.invalid about node 172.16.8.14 restart.", "expected": [{"kind": "email", "value": "ops.team@synthetic.invalid"}, {"kind": "ipv4", "value": "172.16.8.14"}], "category": "multi_positive"}
+{"id": 121, "text": "Shipment tracking ID 4532-9444-7649-6124 left warehouse.", "expected": [], "category": "hard_neg_invalid_luhn"}
+{"id": 122, "text": "Shipment tracking ID 5412 5683 4665 4720 left warehouse.", "expected": [], "category": "hard_neg_invalid_luhn"}
+{"id": 123, "text": "Shipment tracking ID 6011-7774-8375-8103 left warehouse.", "expected": [], "category": "hard_neg_invalid_luhn"}
+{"id": 124, "text": "Shipment tracking ID 4916 5994 4142 7448 left warehouse.", "expected": [], "category": "hard_neg_invalid_luhn"}
+{"id": 125, "text": "Shipment tracking ID 4532-0441-7738-7825 left warehouse.", "expected": [], "category": "hard_neg_invalid_luhn"}
+{"id": 126, "text": "Shipment tracking ID 5412 1757 8971 9164 left warehouse.", "expected": [], "category": "hard_neg_invalid_luhn"}
+{"id": 127, "text": "Shipment tracking ID 6011-9228-0049-9923 left warehouse.", "expected": [], "category": "hard_neg_invalid_luhn"}
+{"id": 128, "text": "Shipment tracking ID 4916 3943 3900 2519 left warehouse.", "expected": [], "category": "hard_neg_invalid_luhn"}
+{"id": 129, "text": "Shipment tracking ID 4532-0188-3601-9413 left warehouse.", "expected": [], "category": "hard_neg_invalid_luhn"}
+{"id": 130, "text": "Shipment tracking ID 5412 1076 1410 5649 left warehouse.", "expected": [], "category": "hard_neg_invalid_luhn"}
+{"id": 131, "text": "Shipment tracking ID 6011-6897-0972-6530 left warehouse.", "expected": [], "category": "hard_neg_invalid_luhn"}
+{"id": 132, "text": "Shipment tracking ID 4916 5166 4402 8452 left warehouse.", "expected": [], "category": "hard_neg_invalid_luhn"}
+{"id": 133, "text": "Shipment tracking ID 4532-8150-1693-3089 left warehouse.", "expected": [], "category": "hard_neg_invalid_luhn"}
+{"id": 134, "text": "Shipment tracking ID 5412 7513 6699 9512 left warehouse.", "expected": [], "category": "hard_neg_invalid_luhn"}
+{"id": 135, "text": "Shipment tracking ID 6011-8671-1003-7034 left warehouse.", "expected": [], "category": "hard_neg_invalid_luhn"}
+{"id": 136, "text": "Shipment tracking ID 4916 4994 8709 9638 left warehouse.", "expected": [], "category": "hard_neg_invalid_luhn"}
+{"id": 137, "text": "Config flag name is sk-aaaaaaaaaaaaaaaaaaaa in docs.", "expected": [], "category": "hard_neg_low_entropy_key"}
+{"id": 138, "text": "Config flag name is sk-bbbbbbbbbbbbbbbbbbbb in docs.", "expected": [], "category": "hard_neg_low_entropy_key"}
+{"id": 139, "text": "Config flag name is sk-cccccccccccccccc in docs.", "expected": [], "category": "hard_neg_low_entropy_key"}
+{"id": 140, "text": "Config flag name is sk-test-token-example in docs.", "expected": [], "category": "hard_neg_low_entropy_key"}
+{"id": 141, "text": "Config flag name is sk-my-demo-variable-here in docs.", "expected": [], "category": "hard_neg_low_entropy_key"}
+{"id": 142, "text": "Config flag name is sk-placeholder-value-now in docs.", "expected": [], "category": "hard_neg_low_entropy_key"}
+{"id": 143, "text": "Config flag name is sk-sample-config-string in docs.", "expected": [], "category": "hard_neg_low_entropy_key"}
+{"id": 144, "text": "Config flag name is sk-development-mock-key in docs.", "expected": [], "category": "hard_neg_low_entropy_key"}
+{"id": 145, "text": "Config flag name is sk-local-testing-prefix in docs.", "expected": [], "category": "hard_neg_low_entropy_key"}
+{"id": 146, "text": "Config flag name is sk-redaction-unit-check in docs.", "expected": [], "category": "hard_neg_low_entropy_key"}
+{"id": 147, "text": "Config flag name is sk-nonsecret-label-text in docs.", "expected": [], "category": "hard_neg_low_entropy_key"}
+{"id": 148, "text": "Config flag name is sk-example-only-not-key in docs.", "expected": [], "category": "hard_neg_low_entropy_key"}
+{"id": 149, "text": "Config flag name is sk-frontend-theme-color in docs.", "expected": [], "category": "hard_neg_low_entropy_key"}
+{"id": 150, "text": "Config flag name is sk-backend-feature-flag in docs.", "expected": [], "category": "hard_neg_low_entropy_key"}
+{"id": 151, "text": "Invalid dotted quad 999.1.1.1 rejected by parser.", "expected": [], "category": "hard_neg_invalid_ipv4"}
+{"id": 152, "text": "Invalid dotted quad 256.10.20.30 rejected by parser.", "expected": [], "category": "hard_neg_invalid_ipv4"}
+{"id": 153, "text": "Invalid dotted quad 300.200.100.1 rejected by parser.", "expected": [], "category": "hard_neg_invalid_ipv4"}
+{"id": 154, "text": "Invalid dotted quad 10.300.1.1 rejected by parser.", "expected": [], "category": "hard_neg_invalid_ipv4"}
+{"id": 155, "text": "Invalid dotted quad 192.168.1.256 rejected by parser.", "expected": [], "category": "hard_neg_invalid_ipv4"}
+{"id": 156, "text": "Invalid dotted quad 999.999.999.999 rejected by parser.", "expected": [], "category": "hard_neg_invalid_ipv4"}
+{"id": 157, "text": "Invalid dotted quad 257.0.0.1 rejected by parser.", "expected": [], "category": "hard_neg_invalid_ipv4"}
+{"id": 158, "text": "Invalid dotted quad 127.0.999.1 rejected by parser.", "expected": [], "category": "hard_neg_invalid_ipv4"}
+{"id": 159, "text": "Invalid dotted quad 400.10.10.10 rejected by parser.", "expected": [], "category": "hard_neg_invalid_ipv4"}
+{"id": 160, "text": "Invalid dotted quad 1.2.3.999 rejected by parser.", "expected": [], "category": "hard_neg_invalid_ipv4"}
+{"id": 161, "text": "Invalid dotted quad 260.1.2.3 rejected by parser.", "expected": [], "category": "hard_neg_invalid_ipv4"}
+{"id": 162, "text": "Invalid dotted quad 10.20.400.5 rejected by parser.", "expected": [], "category": "hard_neg_invalid_ipv4"}
+{"id": 163, "text": "He wore an sk-shirt to the conference.", "expected": [], "category": "hard_neg_boundary"}
+{"id": 164, "text": "Run task-a8F3kL9mQ2xR7vN4pT6wZ1bC5dE0gH now.", "expected": [], "category": "hard_neg_boundary"}
+{"id": 165, "text": "Inspect disk-0123456789abcdef in node.", "expected": [], "category": "hard_neg_boundary"}
+{"id": 166, "text": "Check flask-production-config tomorrow.", "expected": [], "category": "hard_neg_boundary"}
+{"id": 167, "text": "Value 0000-0000-0000-0000 is blank.", "expected": [], "category": "hard_neg_boundary"}
+{"id": 168, "text": "Not an IP: 1.2.3.4.5 has five octets.", "expected": [], "category": "hard_neg_boundary"}
+{"id": 169, "text": "Release v1.2.3 shipped on 2026-12-23.", "expected": [], "category": "hard_neg_format"}
+{"id": 170, "text": "Timestamp 2026-12-23T14:30:05Z recorded cleanly.", "expected": [], "category": "hard_neg_format"}
+{"id": 171, "text": "Request UUID 550e8400-e29b-41d4-a716-446655440000 finished.", "expected": [], "category": "hard_neg_format"}
+{"id": 172, "text": "Correlation id 123e4567-e89b-12d3-a456-426614174000 logged.", "expected": [], "category": "hard_neg_format"}
+{"id": 173, "text": "Dependency updated from 2.14.0 to 2.15.1.", "expected": [], "category": "hard_neg_format"}
+{"id": 174, "text": "Build number 2026.12.23 completed in 42 seconds.", "expected": [], "category": "hard_neg_format"}
+{"id": 175, "text": "See docs at https://example.test/api/v1/chat/completions.", "expected": [], "category": "hard_neg_format"}
+{"id": 176, "text": "Order count reached 42000 items this quarter.", "expected": [], "category": "hard_neg_format"}
+{"id": 177, "text": "Streaming redaction preserves SSE framing across chunk splits.", "expected": [], "category": "negative_prose"}
+{"id": 178, "text": "Always align string slices to valid UTF-8 character boundaries.", "expected": [], "category": "negative_prose"}
+{"id": 179, "text": "The detection pipeline is shared lock-free behind an Arc.", "expected": [], "category": "negative_prose"}
+{"id": 180, "text": "Per-request vaults keep placeholder mappings isolated between tenants.", "expected": [], "category": "negative_prose"}
+{"id": 181, "text": "Structured audit logs record metadata without storing secret values.", "expected": [], "category": "negative_prose"}
+{"id": 182, "text": "Bounded holdback buffers limit tail latency on live token streams.", "expected": [], "category": "negative_prose"}
+{"id": 183, "text": "Fail-closed truncation guards memory against unclosed PEM blocks.", "expected": [], "category": "negative_prose"}
+{"id": 184, "text": "Rust async streams enforce Send bounds across Tokio worker tasks.", "expected": [], "category": "negative_prose"}
