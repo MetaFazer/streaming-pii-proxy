@@ -125,3 +125,123 @@ async fn health() -> Json<Value> {
     }))
 }
 
+async fn chat_completions(
+    State(cfg): State<Arc<MockConfig>>,
+    Json(payload): Json<Value>,
+) -> Response {
+    let is_stream = payload
+        .get("stream")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let model = payload
+        .get("model")
+        .and_then(Value::as_str)
+        .unwrap_or("mock-llm")
+        .to_string();
+    let created = unix_secs();
+    let text = choose_response_text(&cfg, &payload, &model);
+    let id = format!("chatcmpl-mock-{created}");
+
+    if !is_stream {
+        let body = json!({
+            "id": id,
+            "object": "chat.completion",
+            "created": created,
+            "model": model,
+            "choices": [{
+                "index": 0,
+                "message": {
+                    "role": "assistant",
+                    "content": text
+                },
+                "finish_reason": "stop"
+            }]
+        });
+        return (StatusCode::OK, Json(body)).into_response();
+    }
+
+    let chunks = slice_into_char_chunks(&text, cfg.chunk_chars);
+    let delay = Duration::from_millis(cfg.delay_ms);
+
+    let mut events_data: Vec<String> = Vec::with_capacity(chunks.len() + 3);
+    // Initial role chunk matching OpenAI's streaming convention.
+    events_data.push(
+        json!({
+            "id": id,
+            "object": "chat.completion.chunk",
+            "created": created,
+            "model": model,
+            "choices": [{
+                "index": 0,
+                "delta": { "role": "assistant" },
+                "finish_reason": Value::Null
+            }]
+        })
+        .to_string(),
+    );
+
+    for ch in chunks {
+        events_data.push(
+            json!({
+                "id": id,
+                "object": "chat.completion.chunk",
+                "created": created,
+                "model": model,
+                "choices": [{
+                    "index": 0,
+                    "delta": { "content": ch },
+                    "finish_reason": Value::Null
+                }]
+            })
+            .to_string(),
+        );
+    }
+
+    events_data.push(
+        json!({
+            "id": id,
+            "object": "chat.completion.chunk",
+            "created": created,
+            "model": model,
+            "choices": [{
+                "index": 0,
+                "delta": {},
+                "finish_reason": "stop"
+            }]
+        })
+        .to_string(),
+    );
+    events_data.push("[DONE]".to_string());
+
+    let s = stream::unfold((events_data.into_iter(), delay), |(mut iter, d)| async move {
+        let item = iter.next()?;
+        if !d.is_zero() && item != "[DONE]" {
+            tokio::time::sleep(d).await;
+        }
+        Ok::<_, Infallible>(Event::default().data(item))
+            .ok()
+            .map(|ev| (Ok::<Event, Infallible>(ev), (iter, d)))
+    });
+
+    Sse::new(s).into_response()
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let cfg = Arc::new(parse_args());
+    let addr = cfg.listen.clone();
+
+    let app = Router::new()
+        .route("/health", get(health))
+        .route("/v1/chat/completions", post(chat_completions))
+        .with_state(cfg);
+
+    let listener = TcpListener::bind(&addr).await?;
+    println!("mock_upstream listening on http://{addr}");
+    axum::serve(listener, app)
+        .with_graceful_shutdown(async {
+            let _ = tokio::signal::ctrl_c().await;
+        })
+        .await?;
+    Ok(())
+}
