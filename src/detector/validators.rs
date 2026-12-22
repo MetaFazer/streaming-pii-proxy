@@ -98,3 +98,37 @@ pub fn api_key_payload(token: &str) -> &str {
     token
 }
 
+/// Validates that a candidate IPv4 dotted-quad has four octets in `0..=255`.
+pub fn is_valid_ipv4(candidate: &str) -> bool {
+    let mut count = 0usize;
+    for part in candidate.split('.') {
+        count += 1;
+        if count > 4 || part.is_empty() || part.len() > 3 {
+            return false;
+        }
+        if part.parse::<u8>().is_err() {
+            return false;
+        }
+    }
+    count == 4
+}
+
+/// Checks whether a candidate variable-length API key meets the minimum
+/// Shannon entropy threshold (and avoids purely alphabetic low-signal decoys).
+pub fn is_high_entropy_key(token: &str, min_entropy: f64) -> bool {
+    let payload = api_key_payload(token);
+    if payload.len() < 12 {
+        return false;
+    }
+    if shannon_entropy(payload) < min_entropy {
+        return false;
+    }
+    // Require at least one digit or uppercase+lowercase mix in variable-length keys
+    // so English hyphenated phrases like "sk-test-token-example" are filtered out.
+    if token.starts_with("sk-") {
+        let has_digit = payload.bytes().any(|b| b.is_ascii_digit());
+        let has_upper = payload.bytes().any(|b| b.is_ascii_uppercase());
+        return has_digit || has_upper;
+    }
+    true
+}
