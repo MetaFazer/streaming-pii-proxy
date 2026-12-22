@@ -250,3 +250,35 @@ impl SseFrameParser {
     }
 }
 
+fn serialize_sse_json(value: &Value, extra_lines: &[&str]) -> Result<Bytes, ProxyError> {
+    let encoded = serde_json::to_string(value)?;
+    let mut frame = String::with_capacity(encoded.len() + 12);
+    for line in extra_lines {
+        frame.push_str(line);
+        frame.push('\n');
+    }
+    frame.push_str("data: ");
+    frame.push_str(&encoded);
+    frame.push_str("\n\n");
+    Ok(Bytes::from(frame))
+}
+
+/// Finds the earliest SSE event boundary (`\r\n\r\n` or `\n\n`).
+fn find_event_delimiter(buf: &[u8]) -> Option<(usize, usize)> {
+    let mut i = 0usize;
+    while i + 1 < buf.len() {
+        if buf[i] == b'\n' && buf[i + 1] == b'\n' {
+            return Some((i, 2));
+        }
+        if i + 3 < buf.len()
+            && buf[i] == b'\r'
+            && buf[i + 1] == b'\n'
+            && buf[i + 2] == b'\r'
+            && buf[i + 3] == b'\n'
+        {
+            return Some((i, 4));
+        }
+        i += 1;
+    }
+    None
+}
