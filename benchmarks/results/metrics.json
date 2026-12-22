@@ -1,0 +1,261 @@
+{
+  "accuracy_ablation": {
+    "full_pipeline": {
+      "by_rule": {
+        "api_key": {
+          "f1": 1.0,
+          "fn_count": 0,
+          "fp": 0,
+          "precision": 1.0,
+          "recall": 1.0,
+          "tp": 19
+        },
+        "card": {
+          "f1": 1.0,
+          "fn_count": 0,
+          "fp": 0,
+          "precision": 1.0,
+          "recall": 1.0,
+          "tp": 19
+        },
+        "email": {
+          "f1": 1.0,
+          "fn_count": 0,
+          "fp": 0,
+          "precision": 1.0,
+          "recall": 1.0,
+          "tp": 20
+        },
+        "ipv4": {
+          "f1": 1.0,
+          "fn_count": 0,
+          "fp": 0,
+          "precision": 1.0,
+          "recall": 1.0,
+          "tp": 18
+        },
+        "jwt": {
+          "f1": 1.0,
+          "fn_count": 0,
+          "fp": 0,
+          "precision": 1.0,
+          "recall": 1.0,
+          "tp": 17
+        },
+        "pem_key": {
+          "f1": 1.0,
+          "fn_count": 0,
+          "fp": 0,
+          "precision": 1.0,
+          "recall": 1.0,
+          "tp": 12
+        },
+        "phone": {
+          "f1": 0.973,
+          "fn_count": 1,
+          "fp": 0,
+          "precision": 1.0,
+          "recall": 0.9474,
+          "tp": 18
+        }
+      },
+      "overall": {
+        "f1": 0.996,
+        "fn_count": 1,
+        "fp": 0,
+        "precision": 1.0,
+        "recall": 0.9919,
+        "tp": 123
+      }
+    },
+    "raw_rules_only": {
+      "by_rule": {
+        "api_key": {
+          "f1": 0.7308,
+          "fn_count": 0,
+          "fp": 14,
+          "precision": 0.5758,
+          "recall": 1.0,
+          "tp": 19
+        },
+        "card": {
+          "f1": 0.6909,
+          "fn_count": 0,
+          "fp": 17,
+          "precision": 0.5278,
+          "recall": 1.0,
+          "tp": 19
+        },
+        "email": {
+          "f1": 1.0,
+          "fn_count": 0,
+          "fp": 0,
+          "precision": 1.0,
+          "recall": 1.0,
+          "tp": 20
+        },
+        "ipv4": {
+          "f1": 0.75,
+          "fn_count": 0,
+          "fp": 12,
+          "precision": 0.6,
+          "recall": 1.0,
+          "tp": 18
+        },
+        "jwt": {
+          "f1": 1.0,
+          "fn_count": 0,
+          "fp": 0,
+          "precision": 1.0,
+          "recall": 1.0,
+          "tp": 17
+        },
+        "pem_key": {
+          "f1": 1.0,
+          "fn_count": 0,
+          "fp": 0,
+          "precision": 1.0,
+          "recall": 1.0,
+          "tp": 12
+        },
+        "phone": {
+          "f1": 0.973,
+          "fn_count": 1,
+          "fp": 0,
+          "precision": 1.0,
+          "recall": 0.9474,
+          "tp": 18
+        }
+      },
+      "overall": {
+        "f1": 0.8483,
+        "fn_count": 1,
+        "fp": 43,
+        "precision": 0.741,
+        "recall": 0.9919,
+        "tp": 123
+      }
+    }
+  },
+  "chunk_split_leak_check": {
+    "leaks_detected": 0,
+    "trials": 42
+  },
+  "corpus_size": 184,
+  "e2e_overhead": {
+    "concurrency_1": {
+      "direct": {
+        "concurrency": 1,
+        "requests": 50,
+        "throughput_req_per_s": 2573.43,
+        "total_latency": {
+          "mean_ms": 0.36,
+          "p50_ms": 0.36,
+          "p95_ms": 0.54,
+          "p99_ms": 0.74
+        },
+        "total_wall_ms": 19.43,
+        "ttft": {
+          "mean_ms": 0.3,
+          "p50_ms": 0.28,
+          "p95_ms": 0.43,
+          "p99_ms": 0.66
+        }
+      },
+      "p50_delta_ms": 1.38,
+      "p95_delta_ms": 1.93,
+      "proxied": {
+        "concurrency": 1,
+        "requests": 50,
+        "throughput_req_per_s": 539.02,
+        "total_latency": {
+          "mean_ms": 1.82,
+          "p50_ms": 1.74,
+          "p95_ms": 2.47,
+          "p99_ms": 3.09
+        },
+        "total_wall_ms": 92.76,
+        "ttft": {
+          "mean_ms": 1.0,
+          "p50_ms": 0.91,
+          "p95_ms": 1.4,
+          "p99_ms": 2.48
+        }
+      },
+      "ttft_p50_delta_ms": 0.63
+    },
+    "concurrency_16": {
+      "direct": {
+        "concurrency": 16,
+        "requests": 64,
+        "throughput_req_per_s": 11356.58,
+        "total_latency": {
+          "mean_ms": 1.13,
+          "p50_ms": 1.01,
+          "p95_ms": 2.16,
+          "p99_ms": 2.3
+        },
+        "total_wall_ms": 5.64,
+        "ttft": {
+          "mean_ms": 0.94,
+          "p50_ms": 0.81,
+          "p95_ms": 1.9,
+          "p99_ms": 1.96
+        }
+      },
+      "p50_delta_ms": 6.64,
+      "p95_delta_ms": 7.57,
+      "proxied": {
+        "concurrency": 16,
+        "requests": 64,
+        "throughput_req_per_s": 1860.91,
+        "total_latency": {
+          "mean_ms": 7.59,
+          "p50_ms": 7.65,
+          "p95_ms": 9.73,
+          "p99_ms": 9.93
+        },
+        "total_wall_ms": 34.39,
+        "ttft": {
+          "mean_ms": 4.8,
+          "p50_ms": 4.93,
+          "p95_ms": 6.78,
+          "p99_ms": 7.43
+        }
+      },
+      "ttft_p50_delta_ms": 4.12
+    }
+  },
+  "scan_throughput": [
+    {
+      "iterations": 200,
+      "label": "full_buffer_scan",
+      "payload_bytes": 65709,
+      "throughput_mb_per_s": 71.42
+    },
+    {
+      "iterations": 20,
+      "label": "stream_16B",
+      "payload_bytes": 65709,
+      "throughput_mb_per_s": 3.85
+    },
+    {
+      "iterations": 20,
+      "label": "stream_64B",
+      "payload_bytes": 65709,
+      "throughput_mb_per_s": 11.4
+    },
+    {
+      "iterations": 80,
+      "label": "stream_256B",
+      "payload_bytes": 65709,
+      "throughput_mb_per_s": 23.64
+    },
+    {
+      "iterations": 80,
+      "label": "stream_4096B",
+      "payload_bytes": 65709,
+      "throughput_mb_per_s": 53.37
+    }
+  ]
+}
