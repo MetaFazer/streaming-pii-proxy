@@ -114,3 +114,49 @@ fn rejects_decoys_and_false_positives() {
     assert!(!raw.scan("999.1.1.1").is_empty());
 }
 
+#[test]
+fn unicode_safety_around_matches() {
+    let p = default_pipeline();
+    let text = "🔑नमस्ते sk-proj-a8F3kL9mQ2xR7vN4pT6wZ1bC5dE0gH 🚀你好 alice@example.test";
+    let matches = p.scan(text);
+    assert_eq!(matches.len(), 2);
+    assert_eq!(
+        &text[matches[0].start..matches[0].end],
+        "sk-proj-a8F3kL9mQ2xR7vN4pT6wZ1bC5dE0gH"
+    );
+    assert_eq!(
+        &text[matches[1].start..matches[1].end],
+        "alice@example.test"
+    );
+}
+
+#[test]
+fn open_prefix_detection_tracks_unclosed_candidates() {
+    let p = default_pipeline();
+    assert_eq!(
+        p.has_open_prefix("hello -----BEGIN PRIVATE KEY-----\nMIIE"),
+        Some(6)
+    );
+    assert_eq!(
+        p.has_open_prefix(
+            "done -----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----"
+        ),
+        None
+    );
+    assert_eq!(p.has_open_prefix("token sk-proj-abc12"), Some(6));
+    assert_eq!(p.has_open_prefix("word task-abc123456"), None);
+    assert_eq!(p.has_open_prefix("done sk-proj-abc12 next"), None);
+    assert_eq!(p.has_open_prefix("jwt eyJhbGciOi"), Some(4));
+    assert_eq!(p.has_open_prefix("end -----BEG"), Some(4));
+}
+
+#[test]
+fn rule_toggles_disable_individual_rules() {
+    let p = DetectionPipeline::new(RuleConfig {
+        ipv4: false,
+        email: false,
+        ..RuleConfig::default()
+    })
+    .unwrap();
+    assert!(p.scan("host 192.168.1.1 email a@b.co").is_empty());
+}
