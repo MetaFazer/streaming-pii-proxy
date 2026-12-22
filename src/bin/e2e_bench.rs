@@ -316,3 +316,256 @@ fn verify_chunk_split_leaks(pipe: Arc<DetectionPipeline>) -> (usize, usize) {
     (trials, leaks)
 }
 
+async fn spawn_fast_mock_upstream() -> Result<String, ProxyError> {
+    async fn handler(Json(_payload): Json<Value>) -> Sse<impl futures_util::Stream<Item = Result<Event, Infallible>>> {
+        let chars: Vec<char> = STREAM_PAYLOAD.chars().collect();
+        let mut items: Vec<String> = chars
+            .chunks(4)
+            .map(|c| {
+                let s: String = c.iter().collect();
+                json!({
+                    "id": "chatcmpl-bench",
+                    "object": "chat.completion.chunk",
+                    "created": 1,
+                    "model": "mock-bench",
+                    "choices": [{
+                        "index": 0,
+                        "delta": { "content": s },
+                        "finish_reason": Value::Null
+                    }]
+                })
+                .to_string()
+            })
+            .collect();
+        items.push("[DONE]".to_string());
+
+        let s = stream::iter(items.into_iter().map(|d| Ok::<Event, Infallible>(Event::default().data(d))));
+        Sse::new(s)
+    }
+
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let addr = listener.local_addr()?;
+    let app = Router::new().route("/v1/chat/completions", post(handler));
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    Ok(format!("http://{addr}"))
+}
+
+async fn spawn_proxy(upstream_url: String) -> Result<String, ProxyError> {
+    let cfg = ProxyConfig {
+        listen_addr: "127.0.0.1:0".to_string(),
+        upstream_url,
+        mode: RedactMode::Redact,
+        audit_enabled: false, // disable stdout JSON spam during latency bench
+        ..ProxyConfig::default()
+    };
+    let state = AppState::new(cfg)?;
+    let app = build_router(state);
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let addr = listener.local_addr()?;
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    Ok(format!("http://{addr}"))
+}
+
+async fn run_workload(
+    client: reqwest::Client,
+    url: String,
+    concurrency: usize,
+    total_requests: usize,
+) -> Result<WorkloadResult, ProxyError> {
+    let sem = Arc::new(tokio::sync::Semaphore::new(concurrency));
+    let body = json!({
+        "model": "mock-bench",
+        "stream": true,
+        "messages": [{ "role": "user", "content": "Run benchmark with synthetic key sk-proj-a8F3kL9mQ2xR7vN4pT6wZ1bC5dE0gH" }]
+    });
+
+    // Warmup.
+    let _ = client.post(&url).json(&body).send().await
+        .map_err(|e| ProxyError::Upstream(e.to_string()))?
+        .text()
+        .await;
+
+    let wall_start = Instant::now();
+    let mut handles = Vec::with_capacity(total_requests);
+
+    for _ in 0..total_requests {
+        let permit = Arc::clone(&sem)
+            .acquire_owned()
+            .await
+            .map_err(|e| ProxyError::Internal(e.to_string()))?;
+        let c = client.clone();
+        let u = url.clone();
+        let b = body.clone();
+        handles.push(tokio::spawn(async move {
+            let _permit = permit;
+            let req_start = Instant::now();
+            let resp = c
+                .post(&u)
+                .json(&b)
+                .send()
+                .await
+                .map_err(|e| ProxyError::Upstream(e.to_string()))?;
+            let mut s = resp.bytes_stream();
+            let mut ttft_ms = 0.0f64;
+            let mut first = true;
+            while let Some(chunk) = s.next().await {
+                let bytes = chunk.map_err(|e| ProxyError::Upstream(e.to_string()))?;
+                if first && !bytes.is_empty() {
+                    ttft_ms = req_start.elapsed().as_secs_f64() * 1000.0;
+                    first = false;
+                }
+            }
+            let total_ms = req_start.elapsed().as_secs_f64() * 1000.0;
+            Ok::<(f64, f64), ProxyError>((total_ms, ttft_ms))
+        }));
+    }
+
+    let mut totals = Vec::with_capacity(total_requests);
+    let mut ttfts = Vec::with_capacity(total_requests);
+    for h in handles {
+        let (t, f) = h.await.map_err(|e| ProxyError::Internal(e.to_string()))??;
+        totals.push(t);
+        ttfts.push(f);
+    }
+
+    let wall_ms = wall_start.elapsed().as_secs_f64() * 1000.0;
+    let rps = total_requests as f64 / (wall_ms / 1000.0).max(1e-9);
+
+    Ok(WorkloadResult {
+        concurrency,
+        requests: total_requests,
+        total_wall_ms: round2(wall_ms),
+        throughput_req_per_s: round2(rps),
+        total_latency: percentile_stats(&mut totals),
+        ttft: percentile_stats(&mut ttfts),
+    })
+}
+
+#[tokio::main]
+async fn main() -> Result<(), ProxyError> {
+    let raw_jsonl = fs::read_to_string("data/eval_corpus.jsonl")?;
+    let records: Vec<EvalRecord> = raw_jsonl
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(serde_json::from_str)
+        .collect::<Result<_, _>>()?;
+
+    let (raw_by_rule, raw_overall) = eval_accuracy(&records, false)?;
+    let (val_by_rule, val_overall) = eval_accuracy(&records, true)?;
+
+    let pipe = Arc::new(DetectionPipeline::new(RuleConfig::default())?);
+    let throughput = measure_scan_throughput(Arc::clone(&pipe));
+    let (split_trials, leaks_detected) = verify_chunk_split_leaks(pipe);
+
+    let upstream_url = spawn_fast_mock_upstream().await?;
+    let proxy_url = spawn_proxy(upstream_url.clone()).await?;
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(30))
+        .build()
+        .map_err(|e| ProxyError::Internal(e.to_string()))?;
+
+    let direct_endpoint = format!("{upstream_url}/v1/chat/completions");
+    let proxied_endpoint = format!("{proxy_url}/v1/chat/completions");
+
+    let direct_c1 = run_workload(client.clone(), direct_endpoint.clone(), 1, 50).await?;
+    let proxied_c1 = run_workload(client.clone(), proxied_endpoint.clone(), 1, 50).await?;
+    let direct_c16 = run_workload(client.clone(), direct_endpoint, 16, 64).await?;
+    let proxied_c16 = run_workload(client, proxied_endpoint, 16, 64).await?;
+
+    let metrics = json!({
+        "corpus_size": records.len(),
+        "accuracy_ablation": {
+            "raw_rules_only": {
+                "overall": raw_overall,
+                "by_rule": raw_by_rule
+            },
+            "full_pipeline": {
+                "overall": val_overall,
+                "by_rule": val_by_rule
+            }
+        },
+        "chunk_split_leak_check": {
+            "trials": split_trials,
+            "leaks_detected": leaks_detected
+        },
+        "scan_throughput": throughput,
+        "e2e_overhead": {
+            "concurrency_1": {
+                "direct": direct_c1,
+                "proxied": proxied_c1,
+                "p50_delta_ms": round2(proxied_c1.total_latency.p50_ms - direct_c1.total_latency.p50_ms),
+                "p95_delta_ms": round2(proxied_c1.total_latency.p95_ms - direct_c1.total_latency.p95_ms),
+                "ttft_p50_delta_ms": round2(proxied_c1.ttft.p50_ms - direct_c1.ttft.p50_ms)
+            },
+            "concurrency_16": {
+                "direct": direct_c16,
+                "proxied": proxied_c16,
+                "p50_delta_ms": round2(proxied_c16.total_latency.p50_ms - direct_c16.total_latency.p50_ms),
+                "p95_delta_ms": round2(proxied_c16.total_latency.p95_ms - direct_c16.total_latency.p95_ms),
+                "ttft_p50_delta_ms": round2(proxied_c16.ttft.p50_ms - direct_c16.ttft.p50_ms)
+            }
+        }
+    });
+
+    let out_path = Path::new("benchmarks/results/metrics.json");
+    if let Some(parent) = out_path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(out_path, serde_json::to_string_pretty(&metrics)?)?;
+
+    println!("=== streaming-pii-proxy E2E Benchmark Summary ===");
+    println!("Corpus size: {}", records.len());
+    println!(
+        "Accuracy (Raw):       P={:.4} R={:.4} F1={:.4} (FP={})",
+        raw_overall.precision, raw_overall.recall, raw_overall.f1, raw_overall.fp
+    );
+    println!(
+        "Accuracy (Validated): P={:.4} R={:.4} F1={:.4} (FP={})",
+        val_overall.precision, val_overall.recall, val_overall.f1, val_overall.fp
+    );
+    println!("Chunk-split leak check: {split_trials} trials, {leaks_detected} leaks");
+    println!("\nScan Throughput:");
+    for t in &throughput {
+        println!("  {:<20} {:>8.2} MB/s", t.label, t.throughput_mb_per_s);
+    }
+    println!("\nE2E Streaming Overhead (c=1, 50 reqs):");
+    println!(
+        "  Direct  p50={:.2}ms p95={:.2}ms p99={:.2}ms | TTFT p50={:.2}ms | {:.1} req/s",
+        direct_c1.total_latency.p50_ms,
+        direct_c1.total_latency.p95_ms,
+        direct_c1.total_latency.p99_ms,
+        direct_c1.ttft.p50_ms,
+        direct_c1.throughput_req_per_s
+    );
+    println!(
+        "  Proxied p50={:.2}ms p95={:.2}ms p99={:.2}ms | TTFT p50={:.2}ms | {:.1} req/s",
+        proxied_c1.total_latency.p50_ms,
+        proxied_c1.total_latency.p95_ms,
+        proxied_c1.total_latency.p99_ms,
+        proxied_c1.ttft.p50_ms,
+        proxied_c1.throughput_req_per_s
+    );
+    println!("\nE2E Streaming Overhead (c=16, 64 reqs):");
+    println!(
+        "  Direct  p50={:.2}ms p95={:.2}ms p99={:.2}ms | TTFT p50={:.2}ms | {:.1} req/s",
+        direct_c16.total_latency.p50_ms,
+        direct_c16.total_latency.p95_ms,
+        direct_c16.total_latency.p99_ms,
+        direct_c16.ttft.p50_ms,
+        direct_c16.throughput_req_per_s
+    );
+    println!(
+        "  Proxied p50={:.2}ms p95={:.2}ms p99={:.2}ms | TTFT p50={:.2}ms | {:.1} req/s",
+        proxied_c16.total_latency.p50_ms,
+        proxied_c16.total_latency.p95_ms,
+        proxied_c16.total_latency.p99_ms,
+        proxied_c16.ttft.p50_ms,
+        proxied_c16.throughput_req_per_s
+    );
+    println!("\nSaved verified results to {}", out_path.display());
+    Ok(())
+}
