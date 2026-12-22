@@ -114,3 +114,38 @@ impl Default for ProxyConfig {
     }
 }
 
+impl ProxyConfig {
+    /// Load configuration from a TOML file and validate invariants.
+    pub fn from_file(path: &Path) -> Result<Self, ProxyError> {
+        let raw = fs::read_to_string(path)?;
+        let cfg: Self = toml::from_str(&raw)?;
+        cfg.validate()?;
+        Ok(cfg)
+    }
+
+    /// Validate bounds and configuration consistency.
+    pub fn validate(&self) -> Result<(), ProxyError> {
+        if self.listen_addr.trim().is_empty() {
+            return Err(ProxyError::Config("listen_addr must not be empty".into()));
+        }
+        if self.upstream_url.trim().is_empty() {
+            return Err(ProxyError::Config("upstream_url must not be empty".into()));
+        }
+        if self.holdback.max_hold_bytes < self.holdback.tail_bytes {
+            return Err(ProxyError::Config(
+                "holdback.max_hold_bytes must be >= holdback.tail_bytes".into(),
+            ));
+        }
+        if self.holdback.max_hold_bytes == 0 {
+            return Err(ProxyError::Config(
+                "holdback.max_hold_bytes must be > 0".into(),
+            ));
+        }
+        if !self.rules.min_entropy.is_finite() || self.rules.min_entropy < 0.0 {
+            return Err(ProxyError::Config(
+                "rules.min_entropy must be a finite non-negative number".into(),
+            ));
+        }
+        Ok(())
+    }
+}
