@@ -83,3 +83,57 @@ fn compile(name: &str, pattern: &str) -> Result<Regex, ProxyError> {
     Regex::new(pattern).map_err(|e| ProxyError::DetectorBuild(format!("rule '{name}': {e}")))
 }
 
+/// True if the byte immediately before `start` is not ASCII alphanumeric or `_`.
+/// Prevents matching `sk-` inside `task-` or `AKIA` inside `fakeAKIA`.
+pub fn has_left_token_boundary(text: &str, start: usize) -> bool {
+    if start == 0 {
+        return true;
+    }
+    let prev = text.as_bytes()[start - 1];
+    !(prev.is_ascii_alphanumeric() || prev == b'_')
+}
+
+/// True if the byte immediately after `end` is not ASCII alphanumeric or `_`.
+pub fn has_right_token_boundary(text: &str, end: usize) -> bool {
+    if end >= text.len() {
+        return true;
+    }
+    let next = text.as_bytes()[end];
+    !(next.is_ascii_alphanumeric() || next == b'_')
+}
+
+/// Strict boundary for numeric spans (cards, phones, IPv4) rejecting adjacent
+/// ASCII alphanumeric characters, dots (for versions/IPs), or hyphens (for UUIDs).
+pub fn has_numeric_boundary(text: &str, start: usize, end: usize, disallow_dot: bool) -> bool {
+    if start > 0 {
+        let prev = text.as_bytes()[start - 1];
+        if prev.is_ascii_alphanumeric() || prev == b'-' || prev == b'_' || (disallow_dot && prev == b'.') {
+            return false;
+        }
+    }
+    if end < text.len() {
+        let next = text.as_bytes()[end];
+        if next.is_ascii_alphanumeric() || next == b'-' || next == b'_' || (disallow_dot && next == b'.') {
+            return false;
+        }
+    }
+    true
+}
+
+/// Checks if an email match has safe surrounding boundaries (not embedded in
+/// a longer alphanumeric token or immediately adjacent to another `@`).
+pub fn has_email_boundary(text: &str, start: usize, end: usize) -> bool {
+    if start > 0 {
+        let prev = text.as_bytes()[start - 1];
+        if prev.is_ascii_alphanumeric() || prev == b'@' || prev == b'.' {
+            return false;
+        }
+    }
+    if end < text.len() {
+        let next = text.as_bytes()[end];
+        if next.is_ascii_alphanumeric() || next == b'@' || next == b'-' {
+            return false;
+        }
+    }
+    true
+}
