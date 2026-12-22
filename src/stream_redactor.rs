@@ -263,3 +263,131 @@ impl StreamRedactor {
         out
     }
 
+    fn emit_range(&mut self, mut safe_end: usize, scan_start: Instant) -> String {
+        if safe_end == 0 {
+            return String::new();
+        }
+
+        let matches = self.pipeline.scan(&self.buffer);
+        let mut ops: Vec<Replacement> = matches
+            .into_iter()
+            .map(|m| Replacement::Redact {
+                kind: m.kind,
+                start: m.start,
+                end: m.end,
+            })
+            .collect();
+
+        if self.mode == RedactMode::Restore {
+            for (s, e) in find_restorable_placeholders(&self.buffer, &self.vault) {
+                let overlaps_redaction = ops.iter().any(|r| s < r.end() && r.start() < e);
+                if !overlaps_redaction {
+                    ops.push(Replacement::Restore { start: s, end: e });
+                }
+            }
+            ops.sort_by_key(|r| r.start());
+        }
+
+        // Overlap-safe emission: never slice inside a match or placeholder crossing `safe_end`.
+        for op in &ops {
+            if op.start() < safe_end && op.end() > safe_end {
+                safe_end = floor_char_boundary(&self.buffer, op.start());
+                break;
+            }
+        }
+
+        if safe_end == 0 {
+            return String::new();
+        }
+
+        let latency_us = scan_start.elapsed().as_micros() as u64;
+        let mut out = String::with_capacity(safe_end);
+        let mut cursor = 0usize;
+
+        for op in ops {
+            if op.end() > safe_end {
+                break;
+            }
+            if op.start() < cursor {
+                continue;
+            }
+            out.push_str(&self.buffer[cursor..op.start()]);
+
+            match op {
+                Replacement::Redact { kind, start, end } => {
+                    let secret = &self.buffer[start..end];
+                    let placeholder = self.vault.get_or_insert(kind, secret);
+                    out.push_str(&placeholder);
+                    self.stats.redacted_count += 1;
+                    self.stats.by_rule[rule_kind_index(kind)] += 1;
+                    if self.audit_enabled {
+                        let event = AuditEvent::new(
+                            &self.request_id,
+                            self.direction,
+                            kind,
+                            AuditAction::Redacted,
+                            self.processed_offset + start,
+                            end - start,
+                            latency_us,
+                        );
+                        emit_audit_event(&event);
+                    }
+                }
+                Replacement::Restore { start, end } => {
+                    let ph = &self.buffer[start..end];
+                    if let Some(secret) = self.vault.restore(ph) {
+                        // Emit restored secret directly without re-scanning it.
+                        out.push_str(secret);
+                        self.stats.restored_count += 1;
+                        if self.audit_enabled {
+                            let event = AuditEvent::new(
+                                &self.request_id,
+                                self.direction,
+                                placeholder_rule_kind(ph).unwrap_or(RuleKind::ApiKey),
+                                AuditAction::Restored,
+                                self.processed_offset + start,
+                                end - start,
+                                latency_us,
+                            );
+                            emit_audit_event(&event);
+                        }
+                    } else {
+                        out.push_str(ph);
+                    }
+                }
+            }
+
+            cursor = op.end();
+        }
+
+        out.push_str(&self.buffer[cursor..safe_end]);
+        self.buffer.drain(..safe_end);
+        self.processed_offset += safe_end;
+        out
+    }
+
+    fn find_unclosed_pem_start(&self, text: &str) -> Option<usize> {
+        let start = text.find("-----BEGIN")?;
+        if self.find_pem_end(&text[start..]).is_some() {
+            return None;
+        }
+        Some(floor_char_boundary(text, start))
+    }
+
+    fn find_pem_end(&self, text: &str) -> Option<usize> {
+        let re = self.pem_end_regex.as_ref()?;
+        re.find(text).map(|m| m.end())
+    }
+}
+
+/// Steps backward to the nearest valid UTF-8 char boundary at or before `idx`.
+pub fn floor_char_boundary(s: &str, mut idx: usize) -> usize {
+    if idx >= s.len() {
+        return s.len();
+    }
+    while idx > 0 && !s.is_char_boundary(idx) {
+        idx -= 1;
+    }
+    idx
+}
+
