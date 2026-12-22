@@ -222,3 +222,218 @@ fn attach_proxy_headers(headers: &mut HeaderMap, request_id: &str, inbound_redac
     }
 }
 
+async fn chat_completions(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(mut payload): Json<Value>,
+) -> Response {
+    let request_id = Uuid::new_v4().to_string();
+    state.metrics.total_requests.fetch_add(1, Ordering::Relaxed);
+
+    let mode = match parse_mode_header(&headers, state.config.mode) {
+        Ok(m) => m,
+        Err(msg) => return error_response(StatusCode::BAD_REQUEST, &msg),
+    };
+
+    let is_stream = payload
+        .get("stream")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+
+    // Inbound redaction using a fresh per-request Vault.
+    let inbound_start = Instant::now();
+    let mut inbound_redactor = StreamRedactor::new(
+        Arc::clone(&state.pipeline),
+        Vault::new(),
+        state.config.holdback,
+        RedactMode::Redact,
+        AuditDirection::In,
+        request_id.clone(),
+        state.config.audit_enabled,
+    );
+    redact_inbound_messages(&mut payload, &mut inbound_redactor);
+    let inbound_us = inbound_start.elapsed().as_micros() as u64;
+    let inbound_stats = inbound_redactor.stats();
+    let vault = inbound_redactor.into_vault();
+
+    state
+        .metrics
+        .total_inbound_us
+        .fetch_add(inbound_us, Ordering::Relaxed);
+    state
+        .metrics
+        .total_inbound_redactions
+        .fetch_add(inbound_stats.redacted_count, Ordering::Relaxed);
+    state.metrics.record_stats(inbound_stats);
+
+    let upstream_url = format!(
+        "{}/v1/chat/completions",
+        state.config.upstream_url.trim_end_matches('/')
+    );
+    let mut req_builder = state.client.post(&upstream_url).json(&payload);
+    if let Some(auth) = headers.get(header::AUTHORIZATION) {
+        req_builder = req_builder.header(header::AUTHORIZATION, auth);
+    }
+
+    let upstream_resp = match req_builder.send().await {
+        Ok(r) => r,
+        Err(e) => {
+            tracing::warn!(
+                request_id = %request_id,
+                error = %e,
+                "upstream request failed"
+            );
+            return error_response(StatusCode::BAD_GATEWAY, "upstream request failed");
+        }
+    };
+
+    let upstream_status = upstream_resp.status();
+    if !upstream_status.is_success() {
+        let code = StatusCode::from_u16(upstream_status.as_u16())
+            .unwrap_or(StatusCode::BAD_GATEWAY);
+        let mut resp = error_response(code, "upstream returned non-success status");
+        attach_proxy_headers(resp.headers_mut(), &request_id, inbound_stats.redacted_count);
+        return resp;
+    }
+
+    if !is_stream {
+        let body_bytes = match upstream_resp.bytes().await {
+            Ok(b) => b,
+            Err(_) => {
+                return error_response(StatusCode::BAD_GATEWAY, "failed reading upstream response");
+            }
+        };
+
+        let mut outbound_redactor = StreamRedactor::new(
+            Arc::clone(&state.pipeline),
+            vault,
+            state.config.holdback,
+            mode,
+            AuditDirection::Out,
+            request_id.clone(),
+            state.config.audit_enabled,
+        );
+
+        let mut resp = match serde_json::from_slice::<Value>(&body_bytes) {
+            Ok(mut json_val) => {
+                redact_non_streaming_response(&mut json_val, &mut outbound_redactor);
+                (StatusCode::OK, Json(json_val)).into_response()
+            }
+            Err(_) => {
+                let raw_text = String::from_utf8_lossy(&body_bytes);
+                let scrubbed = outbound_redactor.redact_full(&raw_text);
+                (StatusCode::OK, scrubbed).into_response()
+            }
+        };
+
+        let out_stats = outbound_redactor.stats();
+        state.metrics.record_stats(out_stats);
+        state
+            .metrics
+            .total_outbound_scan_us
+            .fetch_add(out_stats.total_scan_us, Ordering::Relaxed);
+        attach_proxy_headers(resp.headers_mut(), &request_id, inbound_stats.redacted_count);
+        return resp;
+    }
+
+    // Streaming SSE response.
+    let outbound_redactor = StreamRedactor::new(
+        Arc::clone(&state.pipeline),
+        vault,
+        state.config.holdback,
+        mode,
+        AuditDirection::Out,
+        request_id.clone(),
+        state.config.audit_enabled,
+    );
+
+    let guard = ActiveStreamGuard::new(Arc::clone(&state.metrics));
+    let metrics_ref = Arc::clone(&state.metrics);
+    let upstream_stream = upstream_resp.bytes_stream().boxed();
+
+    struct StreamState {
+        upstream: futures_util::stream::BoxStream<'static, Result<Bytes, reqwest::Error>>,
+        parser: SseFrameParser,
+        redactor: StreamRedactor,
+        pending: VecDeque<Bytes>,
+        upstream_done: bool,
+        stats_recorded: bool,
+        metrics: Arc<ProxyMetrics>,
+        _guard: ActiveStreamGuard,
+    }
+
+    impl Drop for StreamState {
+        fn drop(&mut self) {
+            if !self.stats_recorded {
+                let s = self.redactor.stats();
+                self.metrics.record_stats(s);
+                self.metrics
+                    .total_outbound_scan_us
+                    .fetch_add(s.total_scan_us, Ordering::Relaxed);
+                self.stats_recorded = true;
+            }
+        }
+    }
+
+    let initial = StreamState {
+        upstream: upstream_stream,
+        parser: SseFrameParser::new(),
+        redactor: outbound_redactor,
+        pending: VecDeque::new(),
+        upstream_done: false,
+        stats_recorded: false,
+        metrics: metrics_ref,
+        _guard: guard,
+    };
+
+    let body_stream = stream::unfold(initial, |mut st| async move {
+        loop {
+            if let Some(frame) = st.pending.pop_front() {
+                return Some((Ok::<Bytes, std::io::Error>(frame), st));
+            }
+            if st.upstream_done {
+                return None;
+            }
+
+            match st.upstream.next().await {
+                Some(Ok(chunk)) => {
+                    match st.parser.push_bytes(&chunk, &mut st.redactor) {
+                        Ok(frames) => st.pending.extend(frames),
+                        Err(e) => {
+                            st.upstream_done = true;
+                            return Some((Err(std::io::Error::other(e.to_string())), st));
+                        }
+                    }
+                }
+                Some(Err(e)) => {
+                    st.upstream_done = true;
+                    return Some((Err(std::io::Error::other(e.to_string())), st));
+                }
+                None => {
+                    st.upstream_done = true;
+                    match st.parser.finish(&mut st.redactor) {
+                        Ok(frames) => st.pending.extend(frames),
+                        Err(e) => {
+                            return Some((Err(std::io::Error::other(e.to_string())), st));
+                        }
+                    }
+                }
+            }
+        }
+    });
+
+    let mut response = Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "text/event-stream; charset=utf-8")
+        .header(header::CACHE_CONTROL, "no-cache")
+        .header("x-accel-buffering", "no")
+        .body(Body::from_stream(body_stream))
+        .unwrap_or_else(|_| error_response(StatusCode::INTERNAL_SERVER_ERROR, "response build error"));
+
+    attach_proxy_headers(
+        response.headers_mut(),
+        &request_id,
+        inbound_stats.redacted_count,
+    );
+    response
+}
