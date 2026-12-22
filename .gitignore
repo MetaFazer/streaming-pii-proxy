@@ -1,0 +1,27 @@
+# Rust build outputs & coverage artifacts
+/target
+/Cargo.lock.bak
+*.profraw
+*.profdata
+
+# Generated local docs & PDFs (interview guide, notes)
+/docs
+*.pdf
+
+# Logs & temporary files
+*.log
+*.tmp
+*.swp
+*.swo
+*~
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Local secrets / env overrides (never commit)
+.env
+.env.*
+config.toml
