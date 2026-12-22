@@ -391,3 +391,91 @@ pub fn floor_char_boundary(s: &str, mut idx: usize) -> usize {
     idx
 }
 
+/// Finds complete placeholders present in `vault` (`<API_KEY_1>`, `<EMAIL_2>`, etc.).
+fn find_restorable_placeholders(text: &str, vault: &Vault) -> Vec<(usize, usize)> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0usize;
+
+    while i < bytes.len() {
+        if bytes[i] == b'<'
+            && let Some(rel_close) = text[i + 1..].find('>')
+        {
+            let end = i + 1 + rel_close + 1;
+            let candidate = &text[i..end];
+            if is_well_formed_placeholder(candidate) && vault.restore(candidate).is_some() {
+                out.push((i, end));
+                i = end;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
+/// Returns the earliest byte offset of an unclosed `<...` placeholder prefix.
+fn find_open_placeholder(text: &str) -> Option<usize> {
+    let bytes = text.as_bytes();
+    for (i, &b) in bytes.iter().enumerate() {
+        if b != b'<' {
+            continue;
+        }
+        let rest = &text[i + 1..];
+        if rest.contains('>') {
+            continue;
+        }
+        if rest.is_empty() {
+            return Some(i);
+        }
+        // Check if `rest` is either a prefix of a known placeholder label
+        // or a known label followed by one or more digits.
+        for prefix in PLACEHOLDER_PREFIXES {
+            if prefix.starts_with(rest) {
+                return Some(i);
+            }
+            if let Some(digits) = rest.strip_prefix(prefix)
+                && (digits.is_empty() || digits.bytes().all(|d| d.is_ascii_digit()))
+            {
+                return Some(i);
+            }
+        }
+    }
+    None
+}
+
+fn is_well_formed_placeholder(candidate: &str) -> bool {
+    let Some(inner) = candidate
+        .strip_prefix('<')
+        .and_then(|s| s.strip_suffix('>'))
+    else {
+        return false;
+    };
+    for prefix in PLACEHOLDER_PREFIXES {
+        if let Some(digits) = inner.strip_prefix(prefix) {
+            return !digits.is_empty() && digits.bytes().all(|d| d.is_ascii_digit());
+        }
+    }
+    false
+}
+
+fn placeholder_rule_kind(candidate: &str) -> Option<RuleKind> {
+    let inner = candidate.strip_prefix('<')?.strip_suffix('>')?;
+    if inner.starts_with("PEM_KEY_") {
+        Some(RuleKind::PemKey)
+    } else if inner.starts_with("JWT_") {
+        Some(RuleKind::Jwt)
+    } else if inner.starts_with("API_KEY_") {
+        Some(RuleKind::ApiKey)
+    } else if inner.starts_with("EMAIL_") {
+        Some(RuleKind::Email)
+    } else if inner.starts_with("CARD_") {
+        Some(RuleKind::Card)
+    } else if inner.starts_with("PHONE_") {
+        Some(RuleKind::Phone)
+    } else if inner.starts_with("IPV4_") {
+        Some(RuleKind::Ipv4)
+    } else {
+        None
+    }
+}
