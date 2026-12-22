@@ -259,3 +259,124 @@ impl DetectionPipeline {
         resolve_overlaps(raw)
     }
 
+    /// Returns the earliest byte offset in `text` of a potentially unclosed
+    /// multi-chunk secret prefix (`-----BEGIN`, `eyJ`, `sk-`, `AKIA`, `ghp_`,
+    /// `github_pat_`, `AIza`) so `StreamRedactor` can extend Tier-2 holdback.
+    pub fn has_open_prefix(&self, text: &str) -> Option<usize> {
+        let mut earliest: Option<usize> = None;
+
+        for m in self.rules.prefix_automaton.find_overlapping_iter(text) {
+            let start = m.start();
+            let prefix = SECRET_PREFIXES[m.pattern().as_usize()];
+
+            if prefix == "-----BEGIN" {
+                if !self.config.pem_key {
+                    continue;
+                }
+                // Still open if no matching END marker exists after this BEGIN marker.
+                let tail = &text[start..];
+                if !self.rules.pem_key.is_match(tail) {
+                    earliest = Some(earliest.map_or(start, |cur| cur.min(start)));
+                }
+                continue;
+            }
+
+            if !has_left_token_boundary(text, start) {
+                continue;
+            }
+
+            let tail = &text[start..];
+            let open = match prefix {
+                "eyJ" => {
+                    self.config.jwt
+                        && tail
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+                }
+                "sk-" | "AKIA" | "ghp_" | "github_pat_" | "AIza" => {
+                    self.config.api_key
+                        && tail
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+                }
+                _ => false,
+            };
+
+            if open {
+                earliest = Some(earliest.map_or(start, |cur| cur.min(start)));
+            }
+        }
+
+        // Also catch partial prefixes right at the end of `text` (useful when tail_bytes is tiny).
+        for prefix in SECRET_PREFIXES {
+            let enabled = match *prefix {
+                "-----BEGIN" => self.config.pem_key,
+                "eyJ" => self.config.jwt,
+                _ => self.config.api_key,
+            };
+            if !enabled {
+                continue;
+            }
+            for plen in (1..prefix.len()).rev() {
+                let partial = &prefix[..plen];
+                if text.ends_with(partial) {
+                    let pos = text.len() - plen;
+                    if *prefix == "-----BEGIN" {
+                        // Do not mistake closing dashes of `-----END ... KEY-----`
+                        // or dashes inside an already-seen `-----` run for a new BEGIN marker.
+                        if pos > 0 && text.as_bytes()[pos - 1] == b'-' {
+                            continue;
+                        }
+                        if partial.bytes().all(|b| b == b'-') {
+                            let line_start = text[..pos].rfind('\n').map_or(0, |i| i + 1);
+                            if text[line_start..pos].contains("-----END") {
+                                continue;
+                            }
+                        }
+                        // A single trailing `-` in ordinary prose is far too common to trigger holdback.
+                        if plen < 2 {
+                            continue;
+                        }
+                        earliest = Some(earliest.map_or(pos, |cur| cur.min(pos)));
+                        break;
+                    } else if has_left_token_boundary(text, pos) {
+                        earliest = Some(earliest.map_or(pos, |cur| cur.min(pos)));
+                        break;
+                    }
+                }
+            }
+        }
+
+        earliest
+    }
+}
+
+/// Deterministic overlap resolver: prefer highest priority, then longest span,
+/// then earliest start offset. Output is sorted ascending by `start`.
+pub fn resolve_overlaps(mut candidates: Vec<DetectionMatch>) -> Vec<DetectionMatch> {
+    if candidates.len() <= 1 {
+        return candidates;
+    }
+
+    candidates.sort_by(|a, b| {
+        b.kind
+            .priority()
+            .cmp(&a.kind.priority())
+            .then_with(|| b.len().cmp(&a.len()))
+            .then_with(|| a.start.cmp(&b.start))
+            .then_with(|| Ordering::Equal)
+    });
+
+    let mut accepted: Vec<DetectionMatch> = Vec::with_capacity(candidates.len());
+    for cand in candidates {
+        let overlaps = accepted
+            .iter()
+            .any(|kept| cand.start < kept.end && kept.start < cand.end);
+        if !overlaps {
+            accepted.push(cand);
+        }
+    }
+
+    accepted.sort_by_key(|m| m.start);
+    accepted
+}
