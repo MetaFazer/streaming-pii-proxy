@@ -25,3 +25,6 @@ zeroize = { version = "1.9.2", features = ["derive"] }
 criterion = "0.8.2"
 rand = "0.10.5"
 
+[[bench]]
+name = "redaction_bench"
+harness = false
