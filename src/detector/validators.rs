@@ -48,3 +48,53 @@ pub fn luhn_check(candidate: &str) -> bool {
     sum.is_multiple_of(10)
 }
 
+/// Compute Shannon entropy in bits per Unicode scalar value (`char`).
+///
+/// Returns `0.0` for an empty string.
+pub fn shannon_entropy(s: &str) -> f64 {
+    if s.is_empty() {
+        return 0.0;
+    }
+
+    let mut counts: HashMap<char, usize> = HashMap::new();
+    let mut total = 0usize;
+    for ch in s.chars() {
+        *counts.entry(ch).or_insert(0) += 1;
+        total += 1;
+    }
+
+    if total == 0 {
+        return 0.0;
+    }
+
+    let total_f = total as f64;
+    let mut entropy = 0.0f64;
+    for count in counts.into_values() {
+        let p = count as f64 / total_f;
+        entropy -= p * p.log2();
+    }
+    entropy
+}
+
+/// Returns the variable secret payload after a known API key prefix,
+/// used so static prefixes do not artificially inflate Shannon entropy.
+pub fn api_key_payload(token: &str) -> &str {
+    const PREFIXES: &[&str] = &[
+        "sk-proj-",
+        "sk-live-",
+        "sk-test-",
+        "sk-ant-",
+        "sk-",
+        "github_pat_",
+        "ghp_",
+        "AIza",
+        "AKIA",
+    ];
+    for prefix in PREFIXES {
+        if let Some(rest) = token.strip_prefix(prefix) {
+            return rest;
+        }
+    }
+    token
+}
+
