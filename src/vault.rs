@@ -91,3 +91,15 @@ impl Vault {
     }
 }
 
+impl Drop for Vault {
+    fn drop(&mut self) {
+        for value in self.placeholder_to_secret.values_mut() {
+            value.zeroize();
+        }
+        self.placeholder_to_secret.clear();
+        // Draining `secret_to_placeholder` drops every `SecretKey(Zeroizing<String>)`,
+        // zeroizing each owned secret buffer immediately.
+        self.secret_to_placeholder.clear();
+        self.counters.clear();
+    }
+}
